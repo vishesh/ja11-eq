@@ -16,7 +16,7 @@ else()
 endif()
 find_package(Threads REQUIRED)
 
-add_library(eq STATIC src/preset.cpp src/protocol.cpp)
+add_library(eq STATIC src/preset.cpp src/protocol.cpp src/autoeq.cpp)
 target_include_directories(eq PUBLIC src)
 
 include(CTest)

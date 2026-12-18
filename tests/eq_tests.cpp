@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "autoeq.hpp"
 #include "biquad.hpp"
 #include <algorithm>
 #include <iostream>
@@ -57,6 +58,38 @@ int main() {
         rejects([] { loadText("Preamp: 0 dB\n"); });
         for (auto value : {"nan", "1.25", "1dB", "13", "1e200", ""})
             rejects([&] { scaledNumber(value, 10, -120, 120, "Gain"); });
+
+        auto models = headphoneIndex("# Index\r\n- [Model (2020)](./lab/rig/Model%20(2020))\r\n");
+        check(models.size() == 1 && models.front().path == "lab/rig/Model%20(2020)", "Catalog parsing");
+        rejects([] { headphoneIndex("<html>error</html>"); });
+        auto raw = parseMeasurement("frequency,raw\n20,90\n1000,90\n20000,90\n");
+        auto target = parseMeasurement("20,70\n1000,70\n20000,70\n", true);
+        check(parseMeasurement("\xef\xbb\xbf" "20,70\n20000,70").hz.front() == 20,
+              "Headerless response with BOM");
+        rejects([] { fitMeasurement({}, nullptr, true); });
+        auto incomplete = raw;
+        incomplete.correction = {1};
+        rejects([&] { fitMeasurement(incomplete, nullptr); });
+        incomplete = raw;
+        incomplete.response.pop_back();
+        rejects([&] { fitMeasurement(raw, &incomplete); });
+        const auto aligned = fitMeasurement(raw, &target);
+        for (auto& band : aligned.bands) check(band.gain == 0, "Removed constant SPL offset");
+        auto bassHeadphone = parseMeasurement(
+            "frequency,smoothed,target,equalization\n20,6,0,-6\n80,5,0,-5\n1000,0,0,0\n20000,0,0,0");
+        for (bool reverse : {false, true}) {
+            const auto matched = reverse ? fitMeasurement(bassHeadphone, &raw)
+                                         : fitMeasurement(raw, &bassHeadphone);
+            const double change = responseDb(matched, 30) - responseDb(matched, 1000);
+            check(reverse ? change < -4 : change > 4, "Fit measured target minus source");
+        }
+        rejects([&] { fitMeasurement(raw, nullptr); });
+        rejects([] { parseMeasurement("frequency,raw\n20,5\n20,6\n20000,0"); });
+        auto result = parseMeasurement("frequency,raw,equalization\n20,0,6\n80,0,5\n200,0,1\n1000,0,0\n20000,0,0");
+        auto fit = fitMeasurement(result, nullptr);
+        double bass = 0;
+        for (auto& b : fit.bands) bass += coefficients(b).db(std::polar(1., -factor * 30));
+        check(bass > 4 && fit.preamp < -40, "Fit bass correction and preamp");
 
         MemoryLink link;
         applyCurve(link, p);
