@@ -19,7 +19,6 @@
 #include <wx/wx.h>
 #include <wx/file.h>
 #include <wx/filename.h>
-#include <wx/statline.h>
 #include <chrono>
 #include <future>
 #include <iomanip>
@@ -158,7 +157,7 @@ class Editor final : public wxFrame {
     }
 
     wxTextCtrl* field(const wxString& name, const wxString& tip) {
-        auto* input = new wxTextCtrl(panel, wxID_ANY, "", wxDefaultPosition, FromDIP(wxSize(86, -1)));
+        auto* input = new wxTextCtrl(panel, wxID_ANY, "", wxDefaultPosition, FromDIP(wxSize(80, -1)), wxTE_RIGHT);
         input->SetName(name);
         input->SetToolTip(tip);
         input->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { edited(); });
@@ -192,6 +191,7 @@ class Editor final : public wxFrame {
 
     void edited() {
         ++revision;
+        if (!pending.valid()) status->SetLabel("");
         try {
             const auto p = draft();
             dirty = !draftName.empty() || p != baseline;
@@ -201,6 +201,12 @@ class Editor final : public wxFrame {
             dirty = true;
             validation->SetLabel(wxString::FromUTF8(e.what()));
             graph->setCurve(std::nullopt);
+        }
+        const bool hasError = !validation->GetLabel().empty();
+        if (validation->IsShown() != hasError) {
+            validation->Show(hasError);
+            status->Show(!hasError);
+            panel->Layout();
         }
         updateTools();
         auto name = filename.empty() ? draftName : wxFileName(filename).GetName();
@@ -351,7 +357,7 @@ class Editor final : public wxFrame {
         case Reset:
             fillFields(Preset{});
             edited();
-            status->SetLabel("Editor reset to flat. Apply to send it to the DAC.");
+            status->SetLabel("Reset to flat.");
             break;
         }
     }
@@ -457,12 +463,13 @@ public:
         connectionIcon->SetToolTip("Checking JA11 connection");
         header->Add(connectionIcon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
         header->AddStretchSpacer();
+        header->Add(new wxStaticText(panel, wxID_ANY, "Preamp (dB)"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        preamp = field("Preamp gain", "−12 to +12 dB in 0.1 dB steps");
+        header->Add(preamp, 0, wxALIGN_CENTER_VERTICAL);
 
         buildToolbar();
         body->Add(header, 0, wxEXPAND);
-        body->AddSpacer(FromDIP(14));
-        body->Add(new wxStaticText(panel, wxID_ANY, "Combined response (solid) and selected band (dashed)  ·  dB / Hz at 48 kHz"));
-        body->AddSpacer(FromDIP(5));
+        body->AddSpacer(FromDIP(10));
         graph = new ResponseGraph(panel, [this](size_t i, const Band& b) {
             rows[i].frequency->ChangeValue(wxString::Format("%d", b.hz));
             rows[i].gain->ChangeValue(decimal(b.gain, 10, 1));
@@ -471,16 +478,13 @@ public:
         });
         body->Add(graph, 1, wxEXPAND);
         body->AddSpacer(FromDIP(14));
-        auto* gainBar = new wxBoxSizer(wxHORIZONTAL);
-        gainBar->Add(new wxStaticText(panel, wxID_ANY, "Preamp (dB)"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(9));
-        preamp = field("Preamp gain", "−12 to +12 dB in 0.1 dB steps");
-        gainBar->Add(preamp);
-        body->Add(gainBar, 0, wxEXPAND);
-        body->AddSpacer(FromDIP(10));
-        auto* grid = new wxFlexGridSizer(5, FromDIP(4), FromDIP(12));
+        auto* grid = new wxFlexGridSizer(5, FromDIP(6), FromDIP(12));
         for (int col = 1; col < 5; ++col) grid->AddGrowableCol(col);
-        for (auto label : {"Band", "Filter", "Frequency (Hz)", "Gain (dB)", "Q"})
-            grid->Add(new wxStaticText(panel, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+        for (auto label : {"Band", "Filter", "Frequency (Hz)", "Gain (dB)", "Q"}) {
+            auto* heading = new wxStaticText(panel, wxID_ANY, label);
+            heading->SetFont(heading->GetFont().Smaller().Bold());
+            grid->Add(heading, 0, grid->GetItemCount() < 2 ? wxALIGN_LEFT : wxALIGN_RIGHT);
+        }
         for (size_t i = 0; i < rows.size(); ++i) {
             auto number = wxString::Format("%d", int(i + 1));
             grid->Add(new wxStaticText(panel, wxID_ANY, number), 0, wxALIGN_CENTER_VERTICAL);
@@ -505,10 +509,10 @@ public:
             grid->Add(row.q, 1, wxEXPAND);
         }
         body->Add(grid, 0, wxEXPAND);
-        validation = new wxStaticText(panel, wxID_ANY, " ");
-        body->Add(validation, 0, wxEXPAND | wxTOP, FromDIP(4));
-        body->Add(new wxStaticLine(panel), 0, wxEXPAND | wxBOTTOM, FromDIP(10));
-        status = new wxStaticText(panel, wxID_ANY, "Edit a preset offline, or read the current EQ from your DAC.");
+        validation = new wxStaticText(panel, wxID_ANY, "");
+        body->Add(validation, 0, wxEXPAND | wxTOP, FromDIP(8));
+        validation->Hide();
+        status = new wxStaticText(panel, wxID_ANY, "");
         body->Add(status, 0, wxEXPAND | wxTOP, FromDIP(8));
         panel->SetSizer(outer);
         auto* frameSizer = new wxBoxSizer(wxVERTICAL);

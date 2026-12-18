@@ -1,6 +1,7 @@
 #include "autoeq_dialog.hpp"
 #include "autoeq.hpp"
 #include "graph.hpp"
+#include "native_ui.hpp"
 #include "file_text.hpp"
 #include <wx/wx.h>
 #include <wx/file.h>
@@ -78,6 +79,7 @@ struct ResponseChoice {
     Kind kind;
     wxString name;
     std::string path;
+    bool operator==(const ResponseChoice&) const = default;
 };
 
 class ResponsePicker final : public wxPanel {
@@ -102,7 +104,9 @@ class ResponsePicker final : public wxPanel {
             visible.push_back(i);
             labels.Add(item.name);
         }
+        if (labels.empty()) labels.Add(query.empty() ? "No headphones in catalog" : "No matches");
         list->Set(labels);
+        list->Enable(!visible.empty());
         if (row != wxNOT_FOUND) list->SetSelection(row);
     }
 
@@ -114,20 +118,26 @@ public:
         auto* column = new wxBoxSizer(wxVERTICAL);
         auto* label = new wxStaticText(this, wxID_ANY, target ? "Target response" : "Source headphones");
         label->SetFont(label->GetFont().Bold());
-        column->Add(label, 0, wxBOTTOM, FromDIP(4));
+        auto* heading = new wxBoxSizer(wxHORIZONTAL);
+        heading->Add(label, 0, wxALIGN_CENTER_VERTICAL);
+        heading->AddStretchSpacer();
+        auto* import = new wxButton(this, wxID_ANY, "Import…", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        import->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+        import->SetToolTip(target ? "Import a target response CSV" : "Import a headphone measurement CSV");
+        heading->Add(import, 0, wxALIGN_CENTER_VERTICAL);
+        column->Add(heading, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
         search = new wxSearchCtrl(this, wxID_ANY);
-        search->SetDescriptiveText(target ? "Find a target or headphones" : "Find headphones");
+        search->SetDescriptiveText(target ? "Search targets and headphones" : "Search headphones");
         column->Add(search, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
-        list = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(255, 115)));
+        list = new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(275, 138)),
+                             0, nullptr, wxLB_SINGLE | wxBORDER_SIMPLE);
         list->SetName(label->GetLabel());
         column->Add(list, 1, wxEXPAND);
-        auto* import = new wxButton(this, wxID_ANY, target ? "Import target CSV…" : "Import measurement CSV…");
-        column->Add(import, 0, wxTOP, FromDIP(4));
         SetSizer(column);
         search->Bind(wxEVT_TEXT, [this](wxCommandEvent&) {
             auto prior = selected();
             filter(prior ? &*prior : nullptr);
-            changed();
+            if (selected() != prior) changed();
         });
         list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { changed(); });
         import->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -183,26 +193,33 @@ class CatalogDialog final : public wxDialog {
     ResponsePicker *source, *target;
     ResponseGraph* graph;
     wxStaticText* summary;
-    wxButton *refresh, *generate, *accept;
+    wxButton *catalog, *primary;
+    bool hasCatalog = false;
     std::optional<GeneratedEq> preview;
+
+    bool canRefresh() const {
+        auto downloadable = [](const auto& item) {
+            return item && (item->kind == Kind::Headphone || item->kind == Kind::TargetCurve);
+        };
+        return downloadable(source->selected()) || downloadable(target->selected());
+    }
 
     void invalidate() {
         preview.reset();
         graph->setCurve({});
-        accept->Disable();
+        primary->SetLabel("Preview EQ");
         const auto s = source->selected(), t = target->selected();
         if (s && s->kind == Kind::Imported && source->imported->correction.empty() &&
             t && t->kind == Kind::Recommended)
             target->selectFlat();
-        generate->Enable(s && t);
-        auto downloadable = [](const auto& item) {
-            return item && (item->kind == Kind::Headphone || item->kind == Kind::TargetCurve);
-        };
-        refresh->Enable(downloadable(s) || downloadable(t));
+        primary->Enable(s && t);
+        catalog->SetLabel(hasCatalog || canRefresh() ? "Catalog ▾" : "Download catalog");
         summary->SetLabel("");
+        Layout();
     }
 
     void loadCatalog(const std::vector<Headphone>& entries) {
+        hasCatalog = !entries.empty();
         source->setCatalog(entries);
         target->setCatalog(entries);
         invalidate();
@@ -244,8 +261,36 @@ class CatalogDialog final : public wxDialog {
         preview = GeneratedEq{p, name};
         graph->setCurve(p);
         summary->SetLabel(wxString::Format("Preamp %+.1f dB", p.preamp / 10.0));
-        accept->Enable();
+        primary->SetLabel("Use in editor");
         Layout();
+    }
+
+    void updateCatalog() {
+        auto text = download(this, upstream + "results/README.md");
+        auto entries = headphoneIndex(text);
+        cacheText(dir + "index.md", text);
+        loadCatalog(entries);
+    }
+
+    void catalogActions() {
+        const bool refreshable = canRefresh();
+        if (!hasCatalog && !refreshable) {
+            updateCatalog();
+            return;
+        }
+        wxMenu menu;
+        auto* update = menu.Append(wxID_ANY, "Update headphone list");
+        auto* refresh = menu.Append(wxID_ANY, "Refresh selected responses");
+        refresh->Enable(refreshable);
+        const auto id = catalog->GetPopupMenuSelectionFromUser(menu, 0, catalog->GetSize().y);
+        if (id == update->GetId()) updateCatalog();
+        if (id == refresh->GetId()) {
+            invalidate();
+            response(*source, true);
+            response(*target, true);
+            summary->SetLabel("Response data updated");
+            Layout();
+        }
     }
 
     wxButton* action(wxSizer* bar, const wxString& label, std::function<void()> run) {
@@ -256,7 +301,7 @@ class CatalogDialog final : public wxDialog {
                 wxMessageBox(wxString::FromUTF8(e.what()), "AutoEq", wxOK | wxICON_ERROR, this);
             }
         });
-        bar->Add(button, 0, wxLEFT, FromDIP(4));
+        bar->Add(button, 0, wxALIGN_CENTER_VERTICAL);
         return button;
     }
 
@@ -269,42 +314,35 @@ public:
         source = new ResponsePicker(this, false, [this] { invalidate(); });
         target = new ResponsePicker(this, true, [this] { invalidate(); });
         pickers->Add(source, 1, wxEXPAND);
-        pickers->AddSpacer(FromDIP(12));
+        pickers->AddSpacer(FromDIP(18));
         pickers->Add(target, 1, wxEXPAND);
         body->Add(pickers, 1, wxEXPAND);
 
         auto* heading = new wxBoxSizer(wxHORIZONTAL);
-        auto* label = new wxStaticText(this, wxID_ANY, "EQ preview");
+        auto* label = new wxStaticText(this, wxID_ANY, "Preview");
         label->SetFont(label->GetFont().Bold());
         heading->Add(label);
         heading->AddStretchSpacer();
         summary = new wxStaticText(this, wxID_ANY, "");
         heading->Add(summary);
-        body->Add(heading, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(8));
+        body->AddSpacer(FromDIP(14));
+        body->Add(heading, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
         graph = new ResponseGraph(this);
         body->Add(graph, 1, wxEXPAND);
         auto* footer = new wxBoxSizer(wxHORIZONTAL);
-        action(footer, "Update catalog", [this] {
-            auto text = download(this, upstream + "results/README.md");
-            auto entries = headphoneIndex(text);
-            cacheText(dir + "index.md", text);
-            loadCatalog(entries);
-        });
-        refresh = action(footer, "Refresh data", [this] {
-            invalidate();
-            response(*source, true);
-            response(*target, true);
-            summary->SetLabel("Response data updated");
-            Layout();
-        });
+        catalog = action(footer, "Download catalog", [this] { catalogActions(); });
+        catalog->SetBitmap(systemIcon("arrow.triangle.2.circlepath", wxART_REDO, 14));
         footer->AddStretchSpacer();
-        footer->Add(new wxButton(this, wxID_CANCEL, "Cancel"));
-        generate = action(footer, "Generate EQ", [this] { generatePreview(); });
-        accept = new wxButton(this, wxID_OK, "Use in editor");
-        footer->Add(accept, 0, wxLEFT, FromDIP(4));
-        body->Add(footer, 0, wxEXPAND | wxTOP, FromDIP(10));
+        footer->Add(new wxButton(this, wxID_CANCEL, "Cancel"), 0, wxALIGN_CENTER_VERTICAL);
+        footer->AddSpacer(FromDIP(6));
+        primary = action(footer, "Preview EQ", [this] {
+            if (preview) EndModal(wxID_OK);
+            else generatePreview();
+        });
+        primary->SetDefault();
+        body->Add(footer, 0, wxEXPAND | wxTOP, FromDIP(12));
         auto* root = new wxBoxSizer(wxVERTICAL);
-        root->Add(body, 1, wxEXPAND | wxALL, FromDIP(14));
+        root->Add(body, 1, wxEXPAND | wxALL, FromDIP(18));
         SetSizerAndFit(root);
         SetMinSize(GetSize());
 
@@ -312,8 +350,6 @@ public:
         if (wxFileExists(dir + "index.md")) {
             try { loadCatalog(headphoneIndex(readTextFile(dir + "index.md", limit))); }
             catch (const std::exception&) { summary->SetLabel("Update the catalog to repair the local index."); }
-        } else {
-            summary->SetLabel("Update the catalog or import a measurement.");
         }
         Layout();
         CentreOnParent();
