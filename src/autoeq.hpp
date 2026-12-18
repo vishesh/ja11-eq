@@ -11,5 +11,8 @@ struct Measurement {
     std::vector<double> hz, response, correction;
 };
 Measurement parseMeasurement(const std::string& csv, bool target = false);
-Preset fitMeasurement(const Measurement& source, const Measurement* target, bool flat = false);
+bool hasMeasuredAndTargetResponses(const std::string& csv);
+struct FitQuality { double rmsDb, peakDb; };
+Preset fitMeasurement(const Measurement& source, const Measurement* target, bool flat = false,
+                      FitQuality* quality = nullptr);
 }

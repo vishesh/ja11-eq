@@ -14,6 +14,45 @@ template<class F> void rejects(F f) {
     throw std::runtime_error("Expected operation to fail.");
 }
 
+// Use analog prototypes and an independent sampling grid to check the digital fitter.
+void checkReconstruction(const Measurement& raw, const std::array<Band, 5>& known) {
+    auto reference = [&](double hz) {
+        double level = 0;
+        for (const auto& b : known) {
+            const std::complex<double> s{0, std::tan(factor * hz / 2) / std::tan(factor * b.hz / 2)};
+            const double a = std::pow(10., b.gain / 400.), q = b.q / 100.;
+            auto h = (s*s + a*s/q + 1.) / (s*s + s/(a*q) + 1.);
+            if (b.shape != Shape::Peak) {
+                const auto low = s*s + std::sqrt(a)*s/q + a;
+                const auto high = a*s*s + std::sqrt(a)*s/q + 1.;
+                h = a * (b.shape == Shape::LowShelf ? low/high : high/low);
+            }
+            level += 20 * std::log10(std::abs(h));
+        }
+        return level;
+    };
+    Measurement measuredTarget;
+    for (int i = 0; i <= 1900; ++i) {
+        const double hz = 20 * std::pow(1000., i / 1900.);
+        measuredTarget.hz.push_back(hz);
+        measuredTarget.response.push_back(reference(hz) + 102);
+    }
+    FitQuality quality{};
+    auto matched = fitMeasurement(raw, &measuredTarget, false, &quality);
+    double sum = 0, squares = 0;
+    constexpr int samples = 4096;
+    for (int i = 0; i < samples; ++i) {
+        const double hz = 20 * std::pow(1000., (i + .5) / samples);
+        const double error = reference(hz) - responseDb(matched, hz);
+        sum += error;
+        squares += error * error;
+    }
+    const auto measuredRms = std::sqrt(std::max(0., squares / samples - std::pow(sum / samples, 2)));
+    check(measuredRms < .03 && std::abs(quality.rmsDb - measuredRms) < .005,
+          "Five-band reconstruction and reported level-aligned RMS");
+    check(quality.peakDb < .01, "Level-aligned shelf fit has sufficient preamp headroom");
+}
+
 // A transport with independent register storage, including simulated ignored writes.
 struct MemoryLink : Link {
     std::vector<Bytes> writes;
@@ -92,6 +131,12 @@ int main() {
         check(models.size() == 1 && models.front().path == "lab/rig/Model%20(2020)", "Catalog parsing");
         rejects([] { headphoneIndex("<html>error</html>"); });
         auto raw = parseMeasurement("frequency,raw\n20,90\n1000,90\n20000,90\n");
+        const std::string mixed = "frequency,raw,smoothed,target\n20,85,87,93\n20000,90,90,90";
+        check(hasMeasuredAndTargetResponses(mixed) && parseMeasurement(mixed).response.front() == 87 &&
+              parseMeasurement(mixed, true).response.front() == 93, "ambiguous target import offers both curves");
+        const std::string measured = "frequency,raw,smoothed\n20,85,87\n20000,90,90";
+        check(!hasMeasuredAndTargetResponses(measured) && parseMeasurement(measured, true).response.front() == 87,
+              "imported target headphone uses the same smoothed data as the catalog");
         auto target = parseMeasurement("20,70\n1000,70\n20000,70\n", true);
         check(parseMeasurement("\xef\xbb\xbf" "20,70\n20000,70").hz.front() == 20,
               "Headerless response with BOM");
@@ -119,6 +164,21 @@ int main() {
         double bass = 0;
         for (auto& b : fit.bands) bass += coefficients(b).db(std::polar(1., -factor * 30));
         check(bass > 4 && fit.preamp < -40, "Fit bass correction and preamp");
+
+        std::array<Band, 5> known{{
+            {55, 80, 70, Shape::LowShelf}, {152, 60, 180, Shape::Peak},
+            {1120, -80, 540, Shape::Peak}, {2670, 45, 240, Shape::Peak}, {12900, -90, 800, Shape::Peak}
+        }};
+        checkReconstruction(raw, known);
+        known[0] = {109, 80, 70, Shape::HighShelf};
+        known[4] = {19600, -90, 1000, Shape::Peak};
+        checkReconstruction(raw, known);
+
+        FitQuality quality{};
+        auto stacked = parseMeasurement("frequency,smoothed,equalization\n20,0,18\n1000,0,18\n20000,0,18");
+        const auto boosted = fitMeasurement(stacked, nullptr, false, &quality);
+        check(quality.rmsDb < .1 && boosted.preamp == -120 && quality.peakDb > 5.9,
+              "Per-band gain limits and preamp headroom on an 18 dB correction");
 
         MemoryLink link;
         applyCurve(link, p);
