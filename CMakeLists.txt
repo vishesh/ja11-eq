@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.24)
+project(JA11EQ VERSION 0.3.1 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(eq STATIC src/preset.cpp src/protocol.cpp)
+target_include_directories(eq PUBLIC src)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(eq_tests tests/eq_tests.cpp)
+  target_link_libraries(eq_tests PRIVATE eq)
+  add_test(NAME eq COMMAND eq_tests)
+endif()
