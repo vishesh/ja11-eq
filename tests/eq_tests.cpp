@@ -56,6 +56,10 @@ int main() {
                     Band b{hz, gain, q, Shape::Peak};
                     const auto [low, high] = peakBandwidthHz(b);
                     check(low < hz && hz < high && high - low < lastWidth, "Higher Q narrows the peak");
+                    check(peakQFromEdge(hz, low, false) == q && peakQFromEdge(hz, high, true) == q,
+                          "Either half-gain handle recovers the same Q");
+                    check(peakQFromEdge(hz, high, false) == 1000 && peakQFromEdge(hz, low, true) == 1000,
+                          "Dragging a width handle past the center stops at maximum Q");
                     for (double edge : {low, high}) {
                         const auto db = coefficients(b).db(std::polar(1., -factor * edge));
                         check(std::abs(db - gain / 20.0) < 1e-6, "Bandwidth ends at half gain");

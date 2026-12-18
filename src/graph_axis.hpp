@@ -2,6 +2,12 @@
 #include <algorithm>
 #include <cmath>
 
+struct FrequencyAxis {
+    int left, width;
+    double x(double hz) const { return left + std::log10(hz / 20.0) * width / 3; }
+    double hz(double pixel) const { return 20 * std::pow(1000.0, (pixel - left) / width); }
+};
+
 struct GainAxis {
     int top, height;
     double extent;

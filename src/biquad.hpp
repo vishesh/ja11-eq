@@ -44,4 +44,10 @@ inline std::pair<double, double> peakBandwidthHz(const Band& band) {
     const double center = std::tan(factor * band.hz / 2);
     return {2 * std::atan(center / ratio) / factor, 2 * std::atan(center * ratio) / factor};
 }
+
+inline int peakQFromEdge(int centerHz, double edgeHz, bool upper) {
+    const double ratio = std::tan(factor * edgeHz / 2) / std::tan(factor * centerHz / 2);
+    const double inverseQ = upper ? ratio - 1 / ratio : 1 / ratio - ratio;
+    return static_cast<int>(std::lround(100 / std::clamp(inverseQ, 0.1, 10.0)));
+}
 }
