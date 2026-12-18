@@ -1,0 +1,5 @@
+#pragma once
+
+namespace ja11 {
+inline constexpr unsigned char appIconPng[] = {@icon_bytes@};
+}

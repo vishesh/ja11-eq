@@ -1,3 +1,4 @@
+#include "graph_axis.hpp"
 #include "protocol.hpp"
 #include "autoeq.hpp"
 #include "biquad.hpp"
@@ -48,6 +49,15 @@ int main() {
         plotted.preamp = -30;
         plotted.bands[1] = {100, 40, 100, Shape::Peak};
         check(std::abs(responseDb(plotted, 100) - 7) < 1e-7, "Response includes preamp and overlapping filters");
+        for (double extent : {12., 18., 36.}) {
+            const GainAxis axis{18, 360, extent};
+            for (int gain : {-120, -60, 0, 60, 120})
+                check(axis.bandGain(std::lround(axis.y(gain / 10.0))) == gain, "Band gain axis round trip");
+            check(axis.bandGain(-1000) == 120 && axis.bandGain(1000) == -120, "Band gain drag limits");
+        }
+        const GainAxis oddHeight{18, 137, 12};
+        for (int db : {-12, -6, 0, 6, 12})
+            check(oddHeight.bandGain(std::lround(oddHeight.y(db))) == db * 10, "Gain at a rendered tick");
         Preset p;
         p.bands[0] = {20000, -120, 123, Shape::HighShelf};
         p.bands[4] = {20, 120, 1000, Shape::LowShelf};

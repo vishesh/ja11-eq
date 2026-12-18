@@ -1,0 +1,29 @@
+#pragma once
+#include "preset.hpp"
+#include <wx/panel.h>
+#include <optional>
+#include <functional>
+
+class ResponseGraph final : public wxPanel {
+public:
+    using BandEdited = std::function<void(size_t, const ja11::Band&)>;
+private:
+    BandEdited onEdit;
+    struct Drag {
+        size_t index;
+        ja11::Band start;
+        wxPoint origin;
+        bool adjustQ;
+    };
+    std::optional<Drag> drag;
+    double extent = 12;
+    wxRect plot() const;
+    wxPoint handle(const ja11::Band&) const;
+    std::optional<size_t> hit(wxPoint) const;
+    void move(wxPoint);
+    std::optional<ja11::Preset> preset;
+    void paint(wxPaintEvent&);
+public:
+    explicit ResponseGraph(wxWindow* parent, BandEdited onEdit = {});
+    void setCurve(std::optional<ja11::Preset> value);
+};
