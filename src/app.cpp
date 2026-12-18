@@ -11,6 +11,7 @@
 #include <wx/accel.h>
 #include <wx/statbmp.h>
 #include <wx/toolbar.h>
+#include <wx/spinbutt.h>
 #include "autoeq_dialog.hpp"
 #include <wx/config.h>
 #include <wx/base64.h>
@@ -19,6 +20,7 @@
 #include <wx/wx.h>
 #include <wx/file.h>
 #include <wx/filename.h>
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <iomanip>
@@ -156,12 +158,42 @@ class Editor final : public wxFrame {
         status->SetLabel("Loaded " + wxFileName(path).GetFullName() + " into the editor.");
     }
 
-    wxTextCtrl* field(const wxString& name, const wxString& tip) {
-        auto* input = new wxTextCtrl(panel, wxID_ANY, "", wxDefaultPosition, FromDIP(wxSize(80, -1)), wxTE_RIGHT);
+    wxSizer* field(wxTextCtrl*& text, const wxString& name, const wxString& tip,
+                   int scale, int minimum, int maximum, std::optional<size_t> band = {}) {
+        auto* input = new wxTextCtrl(panel, wxID_ANY, "", wxDefaultPosition, FromDIP(wxSize(65, -1)), wxTE_RIGHT);
+        text = input;
         input->SetName(name);
         input->SetToolTip(tip);
         input->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { edited(); });
-        return input;
+        auto* spin = new wxSpinButton(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_VERTICAL);
+        spin->SetName(name + " stepper");
+        spin->SetToolTip(tip);
+        spin->SetRange(-30000, 30000);
+        auto step = [=, this](int count) {
+            try {
+                const int current = scaledNumber(input->GetValue().ToStdString(), scale, minimum, maximum, "Value");
+                const int next = std::clamp(current + count, minimum, maximum);
+                if (band) graph->selectBand(*band);
+                if (next != current) input->SetValue(decimal(next, scale, scale == 1 ? 0 : scale == 10 ? 1 : 2));
+            } catch (const std::runtime_error&) {
+                // Keep an unfinished typed value available for correction.
+            }
+        };
+        spin->Bind(wxEVT_SPIN_UP, [step](wxSpinEvent& e) { e.Veto(); step(1); });
+        spin->Bind(wxEVT_SPIN_DOWN, [step](wxSpinEvent& e) { e.Veto(); step(-1); });
+        auto scroll = [step, remainder = 0](wxMouseEvent& e) mutable {
+            if (e.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL || e.GetWheelDelta() <= 0) { e.Skip(); return; }
+            remainder += e.GetWheelRotation();
+            const int ticks = remainder / e.GetWheelDelta();
+            remainder %= e.GetWheelDelta();
+            if (ticks) step(ticks);
+        };
+        input->Bind(wxEVT_MOUSEWHEEL, scroll);
+        spin->Bind(wxEVT_MOUSEWHEEL, scroll);
+        auto* pair = new wxBoxSizer(wxHORIZONTAL);
+        pair->Add(input, 1, wxALIGN_CENTER_VERTICAL);
+        pair->Add(spin, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+        return pair;
     }
 
     Preset draft() const {
@@ -464,8 +496,8 @@ public:
         header->Add(connectionIcon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
         header->AddStretchSpacer();
         header->Add(new wxStaticText(panel, wxID_ANY, "Preamp (dB)"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-        preamp = field("Preamp gain", "−12 to +12 dB in 0.1 dB steps");
-        header->Add(preamp, 0, wxALIGN_CENTER_VERTICAL);
+        header->Add(field(preamp, "Preamp gain", "−12 to +12 dB in 0.1 dB steps", 10, -120, 120),
+                    0, wxALIGN_CENTER_VERTICAL);
 
         buildToolbar();
         body->Add(header, 0, wxEXPAND);
@@ -494,19 +526,16 @@ public:
             for (auto shape : {"Peak", "Low shelf", "High shelf"}) row.shape->Append(shape);
             row.shape->SetName(name + "filter");
             row.shape->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { edited(); });
-            row.frequency = field(name + "frequency", "20 to 20,000 Hz in whole hertz");
-            row.gain = field(name + "gain", "−12 to +12 dB in 0.1 dB steps");
-            row.q = field(name + "Q", "0.10 to 10.00 in 0.01 steps");
+            grid->Add(row.shape, 1, wxEXPAND);
+            grid->Add(field(row.frequency, name + "frequency", "20 to 20,000 Hz in whole hertz", 1, 20, 20000, i), 1, wxEXPAND);
+            grid->Add(field(row.gain, name + "gain", "−12 to +12 dB in 0.1 dB steps", 10, -120, 120, i), 1, wxEXPAND);
+            grid->Add(field(row.q, name + "Q", "0.10 to 10.00 in 0.01 steps", 100, 10, 1000, i), 1, wxEXPAND);
             for (wxWindow* control : std::array<wxWindow*, 4>{row.shape, row.frequency, row.gain, row.q}) {
                 control->Bind(wxEVT_SET_FOCUS, [this, i](wxFocusEvent& e) {
                     graph->selectBand(i);
                     e.Skip();
                 });
             }
-            grid->Add(row.shape, 1, wxEXPAND);
-            grid->Add(row.frequency, 1, wxEXPAND);
-            grid->Add(row.gain, 1, wxEXPAND);
-            grid->Add(row.q, 1, wxEXPAND);
         }
         body->Add(grid, 0, wxEXPAND);
         validation = new wxStaticText(panel, wxID_ANY, "");
