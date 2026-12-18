@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <numbers>
+#include <utility>
 
 namespace ja11 {
 constexpr double factor = 2 * std::numbers::pi / 48000.0;
@@ -34,5 +35,13 @@ inline double responseDb(const Preset& p, double hz) {
     double db = p.preamp / 10.0;
     for (const auto& band : p.bands) db += coefficients(band).db(z);
     return db;
+}
+
+inline std::pair<double, double> peakBandwidthHz(const Band& band) {
+    // Map the analog half-gain frequencies through the same bilinear transform as the filter.
+    const double halfInverseQ = 50.0 / band.q;
+    const double ratio = std::hypot(1.0, halfInverseQ) + halfInverseQ;
+    const double center = std::tan(factor * band.hz / 2);
+    return {2 * std::atan(center / ratio) / factor, 2 * std::atan(center * ratio) / factor};
 }
 }

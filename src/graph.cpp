@@ -14,7 +14,7 @@ using ja11::Biquad;
 using ja11::factor;
 
 wxRect ResponseGraph::plot() const {
-    const int left = FromDIP(42), top = FromDIP(18);
+    const int left = FromDIP(42), top = FromDIP(onEdit ? 29 : 18);
     return {left, top, GetClientSize().x - left - FromDIP(23),
             GetClientSize().y - top - FromDIP(29)};
 }
@@ -33,7 +33,7 @@ std::optional<size_t> ResponseGraph::hit(wxPoint point) const {
         for (size_t i = 0; i < preset->bands.size(); ++i) {
             const auto delta = point - handle(preset->bands[i]);
             const double distance = std::hypot(delta.x, delta.y);
-            if (distance <= radius) {
+            if (distance < radius || (distance == radius && i == selected)) {
                 nearest = i;
                 radius = distance;
             }
@@ -71,10 +71,16 @@ ResponseGraph::ResponseGraph(wxWindow* parent, BandEdited edit)
     Bind(wxEVT_PAINT, &ResponseGraph::paint, this);
     Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Refresh(); e.Skip(); });
     if (!onEdit) return;
+#ifdef __WXMAC__
+    SetToolTip("Option-drag a band vertically to adjust Q");
+#else
+    SetToolTip("Alt-drag a band vertically to adjust Q");
+#endif
     Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& e) {
         auto i = hit(e.GetPosition());
         if (!i || drag) return;
-        drag = Drag{*i, preset->bands[*i], e.GetPosition(), e.ShiftDown()};
+        selectBand(*i);
+        drag = Drag{*i, preset->bands[*i], e.GetPosition(), e.AltDown() || e.ShiftDown()};
         CaptureMouse();
         Refresh();
     });
@@ -100,6 +106,12 @@ void ResponseGraph::setCurve(std::optional<ja11::Preset> value) {
     Refresh();
 }
 
+void ResponseGraph::selectBand(size_t index) {
+    if (selected == index) return;
+    selected = index;
+    Refresh();
+}
+
 void ResponseGraph::paint(wxPaintEvent&) {
     wxAutoBufferedPaintDC dc(this);
     dc.SetBackground(wxBrush(wxColour("#142a2b")));
@@ -109,26 +121,33 @@ void ResponseGraph::paint(wxPaintEvent&) {
     const auto r = plot();
     const int left = r.x, top = r.y, width = r.width, height = r.height;
     if (width < 2 || height < 2) return;
-    std::vector<wxPoint2DDouble> curve;
+    struct Sample { double x, total, band; };
+    std::vector<Sample> curve;
+    const auto xAt = [width](double hz) { return std::log10(hz / 20.0) * width / 3; };
     double autoExtent = 12;
     if (preset) {
         std::array<Biquad, 5> filters;
         std::transform(preset->bands.begin(), preset->bands.end(), filters.begin(), ja11::coefficients);
-        for (int x = 0; x <= width; ++x) {
-            const auto z = std::polar(1.0, -factor * 20 * std::pow(1000.0, double(x) / width));
-            double db = preset->preamp / 10.0;
-            for (auto& f : filters) db += f.db(z);
-            curve.emplace_back(x, db);
-            autoExtent = std::max(autoExtent, std::abs(db));
-        }
+        auto sample = [&](double x, double hz) {
+            const auto z = std::polar(1.0, -factor * hz);
+            Sample point{x, preset->preamp / 10.0, 0};
+            for (size_t i = 0; i < filters.size(); ++i) {
+                const double db = filters[i].db(z);
+                point.total += db;
+                if (onEdit && i == selected) point.band = db;
+            }
+            autoExtent = std::max({autoExtent, std::abs(point.total), std::abs(point.band)});
+            return point;
+        };
+        curve.reserve(width + 1 + filters.size());
+        for (int x = 0; x <= width; ++x)
+            curve.push_back(sample(x, 20 * std::pow(1000.0, double(x) / width)));
         // Sample each handle frequency explicitly, even between adjacent screen pixels.
         for (const auto& band : preset->bands) {
-            const double x = std::log10(band.hz / 20.0) * width / 3;
-            const double db = ja11::responseDb(*preset, band.hz);
+            const double x = xAt(band.hz);
             auto pos = std::lower_bound(curve.begin(), curve.end(), x,
-                [](const wxPoint2DDouble& point, double x) { return point.m_x < x; });
-            curve.emplace(pos, x, db);
-            autoExtent = std::max(autoExtent, std::abs(db));
+                [](const Sample& point, double x) { return point.x < x; });
+            curve.insert(pos, sample(x, band.hz));
         }
     }
     // Keep roundoff at a grid boundary from changing the scale on mouse-up.
@@ -136,7 +155,7 @@ void ResponseGraph::paint(wxPaintEvent&) {
     const GainAxis axis{top, height, extent};
     gc->SetFont(GetFont().Smaller(), wxColour("#b9ceca"));
     for (int hz : {20, 100, 500, 1000, 5000, 20000}) {
-        double x = left + std::log10(hz / 20.0) * width / 3;
+        double x = left + xAt(hz);
         wxString label = hz >= 1000 ? wxString::Format("%dk", hz / 1000) : wxString::Format("%d", hz);
         wxDouble w, h;
         gc->GetTextExtent(label, &w, &h);
@@ -154,34 +173,64 @@ void ResponseGraph::paint(wxPaintEvent&) {
         gc->DrawText(label, left - w - FromDIP(8), line - h / 2);
     }
     if (!curve.empty()) {
-        wxGraphicsPath path = gc->CreatePath();
-        path.MoveToPoint(left, axis.y(curve.front().m_y));
-        for (const auto& point : curve) path.AddLineToPoint(left + point.m_x, axis.y(point.m_y));
+        const wxColour accent("#f0bc78"), totalColour("#8fe4be");
+        const auto& band = preset->bands[selected];
+        if (onEdit) {
+            gc->SetFont(GetFont().Smaller(), accent);
+            gc->DrawText(wxString::Format("Band %d   ·   Q %.2f", int(selected + 1), band.q / 100.0),
+                         left, FromDIP(2));
+        }
+        auto trace = [&](double Sample::*level, const wxPen& pen) {
+            auto path = gc->CreatePath();
+            path.MoveToPoint(left, axis.y(curve.front().*level));
+            for (const auto& point : curve)
+                path.AddLineToPoint(left + point.x, axis.y(point.*level));
+            gc->SetPen(pen);
+            gc->StrokePath(path);
+        };
         gc->PushState();
         gc->Clip(left - 1, top - 1, width + 2, height + 2);
-        gc->SetPen(wxPen(wxColour("#8fe4be"), FromDIP(2)));
-        gc->StrokePath(path);
+        trace(&Sample::total, wxPen(totalColour, FromDIP(2)));
+        if (onEdit) {
+            trace(&Sample::band, wxPen(accent, 1, wxPENSTYLE_SHORT_DASH));
+            if (band.shape == ja11::Shape::Peak) {
+                const auto [low, high] = ja11::peakBandwidthHz(band);
+                const double x1 = left + xAt(low), x2 = left + xAt(high);
+                const double y = axis.y(band.gain / 20.0), cap = FromDIP(3);
+                gc->SetPen(wxPen(accent));
+                gc->StrokeLine(x1, y, x2, y);
+                gc->StrokeLine(x1, y - cap, x1, y + cap);
+                gc->StrokeLine(x2, y - cap, x2, y + cap);
+            }
+            for (const auto& b : preset->bands) {
+                const auto center = handle(b);
+                const double y = axis.y(ja11::responseDb(*preset, b.hz));
+                if (std::abs(center.y - y) <= FromDIP(9)) continue;
+                gc->SetPen(wxPen(wxColour("#63887d"), 1, wxPENSTYLE_DOT));
+                gc->StrokeLine(center.x, center.y, center.x, y);
+                const int radius = FromDIP(3);
+                gc->SetPen(wxPen(totalColour));
+                gc->SetBrush(wxBrush(wxColour("#142a2b")));
+                gc->DrawEllipse(center.x - radius, y - radius, 2 * radius, 2 * radius);
+            }
+        }
         gc->PopState();
         if (!onEdit) return;
-        for (const auto& band : preset->bands) {
-            const auto center = handle(band);
-            const double responseY = axis.y(ja11::responseDb(*preset, band.hz));
-            if (std::abs(center.y - responseY) <= FromDIP(9)) continue;
-            gc->SetPen(wxPen(wxColour("#63887d"), 1, wxPENSTYLE_DOT));
-            gc->StrokeLine(center.x, center.y, center.x, std::clamp(responseY, double(top), double(top + height)));
-        }
-        for (size_t i = 0; i < preset->bands.size(); ++i) {
+        auto drawHandle = [&](size_t i) {
             const auto center = handle(preset->bands[i]);
             const int radius = FromDIP(9);
             const bool active = drag && drag->index == i;
             gc->SetBrush(wxBrush(wxColour(active ? "#e5fff0" : "#244d46")));
-            gc->SetPen(wxPen(wxColour("#a6e5cb")));
+            gc->SetPen(wxPen(i == selected ? accent : wxColour("#a6e5cb")));
             gc->DrawEllipse(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
             gc->SetFont(GetFont().Smaller().Bold(), wxColour(active ? "#142a2b" : "#ffffff"));
             const auto label = wxString::Format("%d", int(i + 1));
             wxDouble w, h;
             gc->GetTextExtent(label, &w, &h);
             gc->DrawText(label, center.x - w / 2, center.y - h / 2);
-        }
+        };
+        for (size_t i = 0; i < preset->bands.size(); ++i)
+            if (i != selected) drawHandle(i);
+        drawHandle(selected);
     }
 }

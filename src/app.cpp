@@ -461,7 +461,7 @@ public:
         buildToolbar();
         body->Add(header, 0, wxEXPAND);
         body->AddSpacer(FromDIP(14));
-        body->Add(new wxStaticText(panel, wxID_ANY, "Band gain (points) and combined response (line)  ·  dB / Hz at 48 kHz"));
+        body->Add(new wxStaticText(panel, wxID_ANY, "Combined response (solid) and selected band (dashed)  ·  dB / Hz at 48 kHz"));
         body->AddSpacer(FromDIP(5));
         graph = new ResponseGraph(panel, [this](size_t i, const Band& b) {
             rows[i].frequency->ChangeValue(wxString::Format("%d", b.hz));
@@ -493,6 +493,12 @@ public:
             row.frequency = field(name + "frequency", "20 to 20,000 Hz in whole hertz");
             row.gain = field(name + "gain", "−12 to +12 dB in 0.1 dB steps");
             row.q = field(name + "Q", "0.10 to 10.00 in 0.01 steps");
+            for (wxWindow* control : std::array<wxWindow*, 4>{row.shape, row.frequency, row.gain, row.q}) {
+                control->Bind(wxEVT_SET_FOCUS, [this, i](wxFocusEvent& e) {
+                    graph->selectBand(i);
+                    e.Skip();
+                });
+            }
             grid->Add(row.shape, 1, wxEXPAND);
             grid->Add(row.frequency, 1, wxEXPAND);
             grid->Add(row.gain, 1, wxEXPAND);

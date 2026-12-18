@@ -49,6 +49,21 @@ int main() {
         plotted.preamp = -30;
         plotted.bands[1] = {100, 40, 100, Shape::Peak};
         check(std::abs(responseDb(plotted, 100) - 7) < 1e-7, "Response includes preamp and overlapping filters");
+        for (int hz : {20, 1000, 20000}) {
+            for (int gain : {-120, 60}) {
+                double lastWidth = 1e6;
+                for (int q : {10, 70, 1000}) {
+                    Band b{hz, gain, q, Shape::Peak};
+                    const auto [low, high] = peakBandwidthHz(b);
+                    check(low < hz && hz < high && high - low < lastWidth, "Higher Q narrows the peak");
+                    for (double edge : {low, high}) {
+                        const auto db = coefficients(b).db(std::polar(1., -factor * edge));
+                        check(std::abs(db - gain / 20.0) < 1e-6, "Bandwidth ends at half gain");
+                    }
+                    lastWidth = high - low;
+                }
+            }
+        }
         for (double extent : {12., 18., 36.}) {
             const GainAxis axis{18, 360, extent};
             for (int gain : {-120, -60, 0, 60, 120})

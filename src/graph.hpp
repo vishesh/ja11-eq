@@ -16,6 +16,7 @@ private:
         bool adjustQ;
     };
     std::optional<Drag> drag;
+    size_t selected = 0;
     double extent = 12;
     wxRect plot() const;
     wxPoint handle(const ja11::Band&) const;
@@ -26,4 +27,5 @@ private:
 public:
     explicit ResponseGraph(wxWindow* parent, BandEdited onEdit = {});
     void setCurve(std::optional<ja11::Preset> value);
+    void selectBand(size_t index);
 };
