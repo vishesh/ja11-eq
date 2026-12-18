@@ -4,6 +4,7 @@
 #include "native_ui.hpp"
 #include "file_text.hpp"
 #include <wx/wx.h>
+#include <wx/choicdlg.h>
 #include <wx/file.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
@@ -145,7 +146,18 @@ public:
                               "Response data (*.csv;*.txt)|*.csv;*.txt", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
             if (file.ShowModal() != wxID_OK) return;
             try {
-                auto m = parseMeasurement(readTextFile(file.GetPath(), limit), isTarget);
+                const auto csv = readTextFile(file.GetPath(), limit);
+                bool targetColumn = isTarget;
+                if (isTarget && hasMeasuredAndTargetResponses(csv)) {
+                    wxArrayString options;
+                    options.Add("Measured headphone response");
+                    options.Add("Reference target curve");
+                    wxSingleChoiceDialog choose(this, "Which response should the EQ match?",
+                                                file.GetFilename(), options);
+                    if (choose.ShowModal() != wxID_OK) return;
+                    targetColumn = choose.GetSelection() == 1;
+                }
+                auto m = parseMeasurement(csv, targetColumn);
                 if (localFile) choices.erase(choices.begin());
                 localFile = ResponseChoice{Kind::Imported, file.GetFilename(), file.GetPath().ToStdString(wxConvUTF8)};
                 choices.insert(choices.begin(), *localFile);
@@ -192,6 +204,8 @@ class CatalogDialog final : public wxDialog {
     const wxString dir = wxStandardPaths::Get().GetUserLocalDataDir() + "/AutoEq/";
     ResponsePicker *source, *target;
     ResponseGraph* graph;
+    wxPanel* bandTable;
+    std::array<std::array<wxStaticText*, 4>, 5> bandCells{};
     wxStaticText* summary;
     wxButton *catalog, *primary;
     bool hasCatalog = false;
@@ -207,6 +221,7 @@ class CatalogDialog final : public wxDialog {
     void invalidate() {
         preview.reset();
         graph->setCurve({});
+        bandTable->Hide();
         primary->SetLabel("Preview EQ");
         const auto s = source->selected(), t = target->selected();
         if (s && s->kind == Kind::Imported && source->imported->correction.empty() &&
@@ -255,12 +270,24 @@ class CatalogDialog final : public wxDialog {
         const auto from = response(*source, false);
         const auto to = response(*target, false);
         wxBusyCursor wait;
-        auto p = fitMeasurement(*from, to ? &*to : nullptr, t->kind == Kind::Flat);
+        FitQuality quality{};
+        auto p = fitMeasurement(*from, to ? &*to : nullptr, t->kind == Kind::Flat, &quality);
         auto name = s->name;
         if (t->kind != Kind::Recommended) name += " → " + t->name;
         preview = GeneratedEq{p, name};
         graph->setCurve(p);
-        summary->SetLabel(wxString::Format("Preamp %+.1f dB", p.preamp / 10.0));
+        for (size_t i = 0; i < p.bands.size(); ++i) {
+            const auto& band = p.bands[i];
+            const auto shape = band.shape == Shape::Peak ? "Peak" : band.shape == Shape::LowShelf ? "Low shelf" : "High shelf";
+            bandCells[i][0]->SetLabel(shape);
+            bandCells[i][1]->SetLabel(wxString::Format("%d", band.hz));
+            bandCells[i][2]->SetLabel(wxString::Format("%+.1f", band.gain / 10.0));
+            bandCells[i][3]->SetLabel(wxString::Format("%.2f", band.q / 100.0));
+        }
+        bandTable->Show();
+        auto details = wxString::Format("Fit %.2f dB RMS    ·    Preamp %+.1f dB", quality.rmsDb, p.preamp / 10.0);
+        if (quality.peakDb > .01) details += wxString::Format("    ·    Peak %+.2f dB after preamp", quality.peakDb);
+        summary->SetLabel(details);
         primary->SetLabel("Use in editor");
         Layout();
     }
@@ -324,11 +351,35 @@ public:
         heading->Add(label);
         heading->AddStretchSpacer();
         summary = new wxStaticText(this, wxID_ANY, "");
+        summary->SetToolTip("RMS fit error over the shared measurement range at 48 kHz. Headphone and target-curve matches are level-aligned.");
         heading->Add(summary);
         body->AddSpacer(FromDIP(14));
         body->Add(heading, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
         graph = new ResponseGraph(this);
-        body->Add(graph, 1, wxEXPAND);
+        graph->SetMinSize(FromDIP(wxSize(365, 185)));
+        auto* result = new wxBoxSizer(wxHORIZONTAL);
+        result->Add(graph, 1, wxEXPAND);
+        bandTable = new wxPanel(this);
+        auto* values = new wxFlexGridSizer(5, FromDIP(7), FromDIP(12));
+        for (const auto* title : {"Band", "Filter", "Hz", "dB", "Q"}) {
+            auto* label = new wxStaticText(bandTable, wxID_ANY, title);
+            label->SetFont(label->GetFont().Smaller().Bold());
+            values->Add(label, 0, values->GetItemCount() < 2 ? wxALIGN_LEFT : wxALIGN_RIGHT);
+        }
+        for (size_t i = 0; i < bandCells.size(); ++i) {
+            values->Add(new wxStaticText(bandTable, wxID_ANY, wxString::Format("%d", int(i + 1))));
+            const wxString samples[] = {"High shelf", "20000", "+12.0", "10.00"};
+            for (size_t j = 0; j < bandCells[i].size(); ++j) {
+                auto* cell = new wxStaticText(bandTable, wxID_ANY, samples[j], wxDefaultPosition,
+                                              wxDefaultSize, j ? wxALIGN_RIGHT : wxALIGN_LEFT);
+                cell->SetMinSize(cell->GetBestSize());
+                bandCells[i][j] = cell;
+                values->Add(cell, 0, wxEXPAND);
+            }
+        }
+        bandTable->SetSizer(values);
+        result->Add(bandTable, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(14));
+        body->Add(result, 1, wxEXPAND);
         auto* footer = new wxBoxSizer(wxHORIZONTAL);
         catalog = action(footer, "Download catalog", [this] { catalogActions(); });
         catalog->SetBitmap(systemIcon("arrow.triangle.2.circlepath", wxART_REDO, 14));
