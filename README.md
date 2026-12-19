@@ -4,8 +4,6 @@ An offline parametric EQ editor for the FiiO / JadeAudio JA11 USB DAC.
 
 ## Compatibility
 
-JA11 EQ supports one DAC at a time in either UAC 1.0 or UAC 2.0 mode. It requires firmware 1.9 or later.
-
 - macOS (Apple silicon)
 - Windows (x64)
 - Linux (x86-64, requires read/write access to the DAC’s `hidraw` device)
