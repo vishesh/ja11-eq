@@ -1,5 +1,5 @@
 #pragma once
-#include "preset.hpp"
+#include "eq/preset.hpp"
 #include <wx/window.h>
 #include <optional>
 

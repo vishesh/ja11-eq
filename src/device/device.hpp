@@ -21,6 +21,9 @@ public:
     UsbWorker();
     ~UsbWorker();
 
+    std::future<Preset> readActivePreset();
+    std::future<Preset> applyPreset(Preset preset);
+
     template<class F>
     auto submit(F work) {
         std::packaged_task<std::invoke_result_t<F>()> task(std::move(work));

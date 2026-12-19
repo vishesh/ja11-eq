@@ -1,7 +1,11 @@
 #pragma once
+#include "eq/preset.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <vector>
 
+namespace ja11 {
 struct FrequencyAxis {
     int left, width;
     double x(double hz) const { return left + std::log10(hz / 20.0) * width / 3; }
@@ -24,3 +28,16 @@ struct GainAxis {
         return static_cast<int>(std::lround(10 * std::clamp(gain, -12.0, 12.0)));
     }
 };
+
+struct GraphSample {
+    double x, total, band;
+};
+
+struct GraphData {
+    std::vector<GraphSample> samples;
+    double extent = 12;
+};
+
+// Omit the band index for the read-only AutoEq preview.
+GraphData sampleGraph(const Preset& preset, FrequencyAxis frequency, std::optional<size_t> selected);
+}

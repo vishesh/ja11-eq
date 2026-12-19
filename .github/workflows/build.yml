@@ -1,0 +1,91 @@
+name: Build JA11 EQ
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS-arm64
+            runner: macos-15
+            extension: zip
+          - platform: Linux-x64
+            runner: ubuntu-24.04
+            extension: tar.gz
+          - platform: Windows-x64
+            runner: windows-2022
+            extension: zip
+    env:
+      PACKAGE: JA11-EQ-${{ matrix.platform }}.${{ matrix.extension }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure macOS with Homebrew
+        if: runner.os == 'macOS'
+        run: |
+          brew install wxwidgets@3.2 hidapi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DwxWidgets_CONFIG_EXECUTABLE="$(brew --prefix wxwidgets@3.2)/bin/wx-config-3.2"
+
+      - name: Configure Linux with Ubuntu packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libwxgtk3.2-dev libhidapi-dev libcurl4-openssl-dev
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure Windows with vcpkg
+        if: runner.os == 'Windows'
+        run: |
+          vcpkg install wxwidgets:x64-windows hidapi:x64-windows "curl[schannel]:x64-windows"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Stage application
+        run: cmake --install build --config Release --prefix "${{ github.workspace }}/dist"
+
+      - name: Verify and package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict "dist/JA11 EQ.app"
+          ditto -c -k --keepParent "dist/JA11 EQ.app" "$PACKAGE"
+
+      - name: Package Linux installation tree
+        if: runner.os == 'Linux'
+        run: |
+          test -x "dist/bin/JA11 EQ"
+          tar -czf "$PACKAGE" -C dist bin share
+
+      - name: Package Windows executable and runtime DLLs
+        if: runner.os == 'Windows'
+        run: |
+          # vcpkg copies the linked DLLs next to the build output.
+          Copy-Item build/Release/*.dll dist/bin -ErrorAction Stop
+          Compress-Archive -Path dist/* -DestinationPath $env:PACKAGE
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.PACKAGE }}
+          archive: false
+          if-no-files-found: error

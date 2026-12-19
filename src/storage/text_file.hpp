@@ -15,4 +15,11 @@ inline std::string readTextFile(const wxString& path, size_t limit) {
         throw std::runtime_error("Incomplete read of " + path.ToStdString(wxConvUTF8));
     return text;
 }
+
+// Commit a complete replacement so a failed write leaves the previous file intact.
+inline void writeTextFile(const wxString& path, const std::string& text, const char* error) {
+    wxTempFile file(path);
+    if (!file.IsOpened() || !file.Write(text.data(), text.size()) || !file.Commit())
+        throw std::runtime_error(error);
+}
 }

@@ -18,6 +18,8 @@ void write(Link& link, Register reg, const Bytes& data) {
     packet.insert(packet.end(), {0, 0xee});
     link.send(packet);
 }
+
+// Register words are big-endian. Preamp and band gain are signed.
 uint8_t hi(int n) { return uint8_t(uint16_t(n) >> 8); }
 uint8_t lo(int n) { return uint8_t(n); }
 int word(int high, int low) { return high * 256 + low; }
@@ -40,33 +42,36 @@ int activeProgram(Link& link) {
 }
 
 Preset readCurve(Link& link) {
-    Preset p;
+    Preset preset;
     auto gain = read(link, Preamp);
-    p.preamp = signedWord(gain.at(0), gain.at(1));
-    for (size_t i = 0; i < p.bands.size(); ++i) {
+    preset.preamp = signedWord(gain.at(0), gain.at(1));
+    for (size_t i = 0; i < preset.bands.size(); ++i) {
         auto data = read(link, BandParams, static_cast<int>(i));
-        p.bands[i] = {word(data.at(3), data.at(4)), signedWord(data.at(1), data.at(2)),
-                      word(data.at(5), data.at(6)), static_cast<Shape>(data.at(7))};
+        auto& band = preset.bands[i];
+        band.gain = signedWord(data.at(1), data.at(2));
+        band.hz = word(data.at(3), data.at(4));
+        band.q = word(data.at(5), data.at(6));
+        band.shape = static_cast<Shape>(data.at(7));
     }
-    validate(p);
-    return p;
+    validate(preset);
+    return preset;
 }
 
-void applyCurve(Link& link, const Preset& p) {
-    validate(p);
+void applyCurve(Link& link, const Preset& preset) {
+    validate(preset);
     if (activeProgram(link) != userProgram) {
         write(link, Program, {userProgram});
         link.waitForProgram();
         if (activeProgram(link) != userProgram)
             throw std::runtime_error("JA11 did not switch to User 1.");
     }
-    write(link, Preamp, {hi(p.preamp), lo(p.preamp)});
-    for (size_t i = 0; i < p.bands.size(); ++i) {
-        const auto& b = p.bands[i];
-        write(link, BandParams, {uint8_t(i), hi(b.gain), lo(b.gain), hi(b.hz), lo(b.hz),
-                                 hi(b.q), lo(b.q), uint8_t(b.shape)});
+    write(link, Preamp, {hi(preset.preamp), lo(preset.preamp)});
+    for (size_t i = 0; i < preset.bands.size(); ++i) {
+        const auto& band = preset.bands[i];
+        write(link, BandParams, {uint8_t(i), hi(band.gain), lo(band.gain), hi(band.hz), lo(band.hz),
+                                 hi(band.q), lo(band.q), uint8_t(band.shape)});
     }
-    if (readCurve(link) != p || activeProgram(link) != userProgram)
+    if (readCurve(link) != preset || activeProgram(link) != userProgram)
         throw std::runtime_error("Readback differs from the requested EQ. Read the DAC and retry.");
 }
 }

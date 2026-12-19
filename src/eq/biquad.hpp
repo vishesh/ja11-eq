@@ -7,7 +7,7 @@
 #include <utility>
 
 namespace ja11 {
-constexpr double factor = 2 * std::numbers::pi / 48000.0;
+constexpr double radiansPerHz = 2 * std::numbers::pi / 48000.0;
 struct Biquad {
     double b0, b1, b2, a0, a1, a2;
     double db(std::complex<double> z) const {
@@ -17,8 +17,8 @@ struct Biquad {
 
 inline Biquad coefficients(const ja11::Band& b) {
     const double a = std::pow(10.0, b.gain / 400.0);
-    const double c = std::cos(factor * b.hz);
-    const double alpha = std::sin(factor * b.hz) / (2 * b.q / 100.0);
+    const double c = std::cos(radiansPerHz * b.hz);
+    const double alpha = std::sin(radiansPerHz * b.hz) / (2 * b.q / 100.0);
     if (b.shape == ja11::Shape::Peak)
         return {1 + alpha*a, -2*c, 1 - alpha*a, 1 + alpha/a, -2*c, 1 - alpha/a};
     const double s = 2 * std::sqrt(a) * alpha;
@@ -31,7 +31,7 @@ inline Biquad coefficients(const ja11::Band& b) {
 }
 
 inline double responseDb(const Preset& p, double hz) {
-    const auto z = std::polar(1.0, -factor * hz);
+    const auto z = std::polar(1.0, -radiansPerHz * hz);
     double db = p.preamp / 10.0;
     for (const auto& band : p.bands) db += coefficients(band).db(z);
     return db;
@@ -41,12 +41,12 @@ inline std::pair<double, double> peakBandwidthHz(const Band& band) {
     // Map the analog half-gain frequencies through the same bilinear transform as the filter.
     const double halfInverseQ = 50.0 / band.q;
     const double ratio = std::hypot(1.0, halfInverseQ) + halfInverseQ;
-    const double center = std::tan(factor * band.hz / 2);
-    return {2 * std::atan(center / ratio) / factor, 2 * std::atan(center * ratio) / factor};
+    const double center = std::tan(radiansPerHz * band.hz / 2);
+    return {2 * std::atan(center / ratio) / radiansPerHz, 2 * std::atan(center * ratio) / radiansPerHz};
 }
 
 inline int peakQFromEdge(int centerHz, double edgeHz, bool upper) {
-    const double ratio = std::tan(factor * edgeHz / 2) / std::tan(factor * centerHz / 2);
+    const double ratio = std::tan(radiansPerHz * edgeHz / 2) / std::tan(radiansPerHz * centerHz / 2);
     const double inverseQ = upper ? ratio - 1 / ratio : 1 / ratio - ratio;
     return static_cast<int>(std::lround(100 / std::clamp(inverseQ, 0.1, 10.0)));
 }

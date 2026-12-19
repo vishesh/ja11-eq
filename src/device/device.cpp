@@ -75,6 +75,21 @@ UsbWorker::~UsbWorker() {
     thread.join();
 }
 
+std::future<Preset> UsbWorker::readActivePreset() {
+    return submit([] {
+        auto device = openDevice();
+        return readCurve(*device);
+    });
+}
+
+std::future<Preset> UsbWorker::applyPreset(Preset preset) {
+    return submit([preset] {
+        auto device = openDevice();
+        applyCurve(*device, preset);
+        return preset;
+    });
+}
+
 void UsbWorker::run() {
     for (;;) {
         std::packaged_task<void()> job;

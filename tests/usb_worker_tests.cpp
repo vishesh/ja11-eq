@@ -1,4 +1,4 @@
-#include "device.hpp"
+#include "device/device.hpp"
 #include <atomic>
 #include <chrono>
 #include <iostream>

@@ -1,5 +1,5 @@
 #pragma once
-#include "preset.hpp"
+#include "eq/preset.hpp"
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -8,6 +8,7 @@ namespace ja11 {
 using Bytes = std::vector<uint8_t>;
 enum Register : uint8_t { BandParams = 0x15, Program = 0x16, Preamp = 0x17 };
 
+// Transport boundary shared by the HID device and the in-memory test device.
 class Link {
 public:
     virtual ~Link() = default;
@@ -16,8 +17,10 @@ public:
     virtual void waitForProgram() = 0;
 };
 
+// Ignore unrelated or incomplete reports while waiting for the requested register.
 Bytes responsePayload(std::span<const uint8_t> report, Register reg, int band);
 int activeProgram(Link& link);
 Preset readCurve(Link& link);
-void applyCurve(Link& link, const Preset& p);
+// Select User 1, write all settings, then verify them against a fresh read.
+void applyCurve(Link& link, const Preset& preset);
 }
