@@ -37,7 +37,7 @@ cmake --install build --prefix "$HOME/.local"
 **Windows.** From a Visual Studio 2022 x64 developer PowerShell with CMake and vcpkg installed, run the following. Keep the DLLs beside `build/Release/JA11 EQ.exe`.
 
 ```powershell
-& "$env:VCPKG_ROOT/vcpkg.exe" install wxwidgets:x64-windows hidapi:x64-windows "curl[schannel]:x64-windows"
+& "$env:VCPKG_ROOT/vcpkg.exe" install wxwidgets:x64-windows hidapi:x64-windows curl:x64-windows
 cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 cmake --build build --config Release
 ```

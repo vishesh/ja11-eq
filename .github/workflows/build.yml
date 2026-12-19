@@ -52,7 +52,7 @@ jobs:
       - name: Configure Windows with vcpkg
         if: runner.os == 'Windows'
         run: |
-          vcpkg install wxwidgets:x64-windows hidapi:x64-windows "curl[schannel]:x64-windows"
+          vcpkg install wxwidgets:x64-windows hidapi:x64-windows curl:x64-windows
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 

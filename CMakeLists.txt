@@ -104,7 +104,14 @@ if(APPLE)
   install(CODE [[
     include(BundleUtilities)
     set(app "${CMAKE_INSTALL_PREFIX}/JA11 EQ.app")
-    fixup_bundle("${app}" "" "")
+    # Some Homebrew dependencies refer to sibling libraries via @rpath.
+    find_program(brew brew)
+    if(brew)
+      execute_process(COMMAND "${brew}" --prefix OUTPUT_VARIABLE brew_prefix
+                      OUTPUT_STRIP_TRAILING_WHITESPACE)
+      set(bundle_dirs "${brew_prefix}/lib;${brew_prefix}/opt/webp/lib")
+    endif()
+    fixup_bundle("${app}" "" "${bundle_dirs}")
     execute_process(COMMAND /usr/bin/codesign --force --deep --sign - "${app}"
                     COMMAND_ERROR_IS_FATAL ANY)
     file(TOUCH_NOCREATE "${app}")
