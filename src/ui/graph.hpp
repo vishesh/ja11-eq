@@ -16,7 +16,14 @@ public:
     void selectBand(size_t index);
 
 private:
-    const wxColour accent{"#f0bc78"}, totalColour{"#8fe4be"};
+    struct Palette {
+        wxColour background, grid, zeroLine, text;
+        wxColour band, bandFill, total, guide;
+        wxColour handle, outline, number, activeHandle, activeNumber;
+    };
+    Palette colors;
+    void updateColors();
+
     BandEdited onEdit;
     std::optional<Preset> preset;
     enum class Grip { Band, Q, LowerEdge, UpperEdge };

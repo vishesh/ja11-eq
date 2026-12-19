@@ -3,6 +3,7 @@
 #include "eq/biquad.hpp"
 #include <wx/dcbuffer.h>
 #include <wx/graphics.h>
+#include <wx/settings.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -89,6 +90,12 @@ ResponseGraph::ResponseGraph(wxWindow* parent, BandEdited edit)
     SetName("Estimated frequency response at 48 kHz");
     SetMinSize(FromDIP(wxSize(540, onEdit ? 225 : 185)));
     SetBackgroundStyle(wxBG_STYLE_PAINT);
+    updateColors();
+    Bind(wxEVT_SYS_COLOUR_CHANGED, [this](wxSysColourChangedEvent& event) {
+        updateColors();
+        Refresh();
+        event.Skip();
+    });
     Bind(wxEVT_PAINT, &ResponseGraph::paint, this);
     Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Refresh(); e.Skip(); });
     if (!onEdit) return;
@@ -136,9 +143,27 @@ void ResponseGraph::selectBand(size_t index) {
     Refresh();
 }
 
+// Keep the total curve teal and the selected band amber in both appearances.
+void ResponseGraph::updateColors() {
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+    colors.background = dark ? "#142a2b" : "#f7fbfa";
+    colors.grid = dark ? "#365050" : "#cfdfda";
+    colors.zeroLine = dark ? "#718d86" : "#829d95";
+    colors.text = dark ? "#c4d8d4" : "#405c56";
+    colors.band = dark ? "#f0bc78" : "#974907";
+    colors.bandFill = dark ? wxColour(240, 188, 120, 32) : wxColour(214, 127, 33, 36);
+    colors.total = dark ? "#8fe4be" : "#006a51";
+    colors.guide = dark ? "#83a39a" : "#61867a";
+    colors.handle = dark ? "#244d46" : "#e2f3ec";
+    colors.outline = dark ? "#a6e5cb" : "#23735c";
+    colors.number = dark ? "#ffffff" : "#153f35";
+    colors.activeHandle = dark ? "#e5fff0" : "#174e40";
+    colors.activeNumber = dark ? "#142a2b" : "#ffffff";
+}
+
 void ResponseGraph::paint(wxPaintEvent&) {
     wxAutoBufferedPaintDC dc(this);
-    dc.SetBackground(wxBrush(wxColour("#142a2b")));
+    dc.SetBackground(wxBrush(colors.background));
     dc.Clear();
     std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
     if (!gc) return;
@@ -171,19 +196,19 @@ void ResponseGraph::paint(wxPaintEvent&) {
 void ResponseGraph::drawGrid(wxGraphicsContext& gc, FrequencyAxis freq, GainAxis axis) const {
     const auto [left, width] = freq;
     const int top = axis.top, height = axis.height;
-    gc.SetFont(GetFont().Smaller(), wxColour("#b9ceca"));
+    gc.SetFont(GetFont().Smaller(), colors.text);
     for (int hz : {20, 100, 500, 1000, 5000, 20000}) {
         double x = freq.x(hz);
         wxString label = hz >= 1000 ? wxString::Format("%dk", hz / 1000) : wxString::Format("%d", hz);
         wxDouble w, h;
         gc.GetTextExtent(label, &w, &h);
-        gc.SetPen(wxPen(wxColour("#304847")));
+        gc.SetPen(wxPen(colors.grid));
         gc.StrokeLine(x, top, x, top + height);
         gc.DrawText(label, x - w / 2, top + height + FromDIP(4));
     }
     for (int i = -2; i <= 2; ++i) {
         double db = i * extent / 2, line = axis.y(db);
-        gc.SetPen(wxPen(wxColour(i == 0 ? "#637f78" : "#304847")));
+        gc.SetPen(wxPen(i == 0 ? colors.zeroLine : colors.grid));
         gc.StrokeLine(left, line, left + width, line);
         wxString label = i ? wxString::Format("%+.0f", db) : wxString("0");
         wxDouble w, h;
@@ -195,11 +220,11 @@ void ResponseGraph::drawGrid(wxGraphicsContext& gc, FrequencyAxis freq, GainAxis
 void ResponseGraph::drawLegend(wxGraphicsContext& gc, FrequencyAxis freq) const {
     const auto [left, width] = freq;
     const auto& band = preset->bands[selected];
-    gc.SetFont(GetFont().Smaller(), accent);
+    gc.SetFont(GetFont().Smaller(), colors.band);
     gc.DrawText(wxString::Format("%d · %s     %d Hz     %+.1f dB     Q %.2f", int(selected + 1),
                  wxString(shapeLabels[static_cast<int>(band.shape)]), band.hz, band.gain / 10.0, band.q / 100.0),
                  left, FromDIP(2));
-    gc.SetFont(GetFont().Smaller(), totalColour);
+    gc.SetFont(GetFont().Smaller(), colors.total);
     const auto total = wxString::Format("Total here  %+.1f dB", responseDb(*preset, band.hz));
     wxDouble w, h;
     gc.GetTextExtent(total, &w, &h);
@@ -218,15 +243,15 @@ void ResponseGraph::drawTraces(wxGraphicsContext& gc, const std::vector<GraphSam
     };
     if (onEdit) {
         auto bandPath = trace(&GraphSample::band);
-        gc.SetPen(wxPen(accent, 1, wxPENSTYLE_SHORT_DASH));
+        gc.SetPen(wxPen(colors.band, 1, wxPENSTYLE_SHORT_DASH));
         gc.StrokePath(bandPath);
         bandPath.AddLineToPoint(left + width, axis.y(0));
         bandPath.AddLineToPoint(left, axis.y(0));
         bandPath.CloseSubpath();
-        gc.SetBrush(wxBrush(wxColour(240, 188, 120, 32)));
+        gc.SetBrush(wxBrush(colors.bandFill));
         gc.FillPath(bandPath);
     }
-    gc.SetPen(wxPen(totalColour, FromDIP(2)));
+    gc.SetPen(wxPen(colors.total, FromDIP(2)));
     gc.StrokePath(trace(&GraphSample::total));
 }
 
@@ -236,9 +261,9 @@ void ResponseGraph::drawGuides(wxGraphicsContext& gc, FrequencyAxis freq, GainAx
         const auto [low, high] = peakBandwidthHz(band);
         const double x1 = freq.x(low), x2 = freq.x(high);
         const double y = axis.y(band.gain / 20.0), cap = FromDIP(3);
-        gc.SetPen(wxPen(accent));
+        gc.SetPen(wxPen(colors.band));
         gc.StrokeLine(x1, y, x2, y);
-        gc.SetBrush(wxBrush(accent));
+        gc.SetBrush(wxBrush(colors.band));
         for (const double x : {x1, x2})
             gc.DrawRectangle(x - cap, y - cap, 2 * cap, 2 * cap);
     }
@@ -246,11 +271,11 @@ void ResponseGraph::drawGuides(wxGraphicsContext& gc, FrequencyAxis freq, GainAx
         const auto center = handle(filter);
         const double y = axis.y(responseDb(*preset, filter.hz));
         if (std::abs(center.y - y) <= FromDIP(9)) continue;
-        gc.SetPen(wxPen(wxColour("#63887d"), 1, wxPENSTYLE_DOT));
+        gc.SetPen(wxPen(colors.guide, 1, wxPENSTYLE_DOT));
         gc.StrokeLine(center.x, center.y, center.x, y);
         const int radius = FromDIP(3);
-        gc.SetPen(wxPen(totalColour));
-        gc.SetBrush(wxBrush(wxColour("#142a2b")));
+        gc.SetPen(wxPen(colors.total));
+        gc.SetBrush(wxBrush(colors.background));
         gc.DrawEllipse(center.x - radius, y - radius, 2 * radius, 2 * radius);
     }
 }
@@ -259,10 +284,10 @@ void ResponseGraph::drawHandle(wxGraphicsContext& gc, size_t i) const {
     const auto center = handle(preset->bands[i]);
     const int radius = FromDIP(9);
     const bool active = drag && drag->target.index == i;
-    gc.SetBrush(wxBrush(wxColour(active ? "#e5fff0" : "#244d46")));
-    gc.SetPen(wxPen(i == selected ? accent : wxColour("#a6e5cb")));
+    gc.SetBrush(wxBrush(active ? colors.activeHandle : colors.handle));
+    gc.SetPen(wxPen(i == selected ? colors.band : colors.outline));
     gc.DrawEllipse(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
-    gc.SetFont(GetFont().Smaller().Bold(), wxColour(active ? "#142a2b" : "#ffffff"));
+    gc.SetFont(GetFont().Smaller().Bold(), active ? colors.activeNumber : colors.number);
     const auto label = wxString::Format("%d", int(i + 1));
     wxDouble w, h;
     gc.GetTextExtent(label, &w, &h);

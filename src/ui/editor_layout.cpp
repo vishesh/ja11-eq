@@ -1,7 +1,6 @@
 #include "editor.hpp"
 #include "band_labels.hpp"
 #include "graph.hpp"
-#include "icons.hpp"
 #include "native_ui.hpp"
 #ifdef __WXGTK__
 #include "app_icon.hpp"
@@ -156,10 +155,8 @@ wxSizer* Editor::buildHeader() {
     auto* title = new wxStaticText(panel, wxID_ANY, "JadeAudio JA11");
     title->SetFont(title->GetFont().Scaled(1.5).Bold());
     header->Add(title, 0, wxALIGN_CENTER_VERTICAL);
-    auto ink = panel->GetForegroundColour();
-    connectionIcon = new wxStaticBitmap(panel, wxID_ANY, icon(glyph::unknown, ink));
-    connectionIcon->SetName("Checking JA11 connection");
-    connectionIcon->SetToolTip("Checking JA11 connection");
+    connectionIcon = new wxStaticBitmap(panel, wxID_ANY, wxNullBitmap);
+    updateConnectionIcon();
     header->Add(connectionIcon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
     header->AddStretchSpacer();
     header->Add(new wxStaticText(panel, wxID_ANY, "Preamp (dB)"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));

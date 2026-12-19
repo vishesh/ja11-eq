@@ -80,6 +80,7 @@ private:
     void openPreset(const wxString& path);
     void showPresetFileDialog(bool save);
 
+    void updateConnectionIcon();
     void setConnection(Connection state);
     void checkConnection();
     void startDeviceAction(Operation action);

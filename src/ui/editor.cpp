@@ -7,6 +7,7 @@
 #include <wx/dataview.h>
 #include <wx/filename.h>
 #include <wx/statbmp.h>
+#include <wx/settings.h>
 #include <wx/toolbar.h>
 #include <wx/wupdlock.h>
 #include <chrono>
@@ -14,6 +15,10 @@
 namespace ja11 {
 Editor::Editor() : wxFrame(nullptr, wxID_ANY, "JA11 EQ"), presetDir(presetFolder()) {
     buildLayout();
+    Bind(wxEVT_SYS_COLOUR_CHANGED, [this](wxSysColourChangedEvent& event) {
+        updateConnectionIcon();
+        event.Skip();
+    });
     refreshLibrary();
     showPreset(Preset{});
     Bind(wxEVT_TIMER, &Editor::finishDeviceAction, this, operationTimer.GetId());
@@ -181,19 +186,29 @@ void Editor::startDeviceAction(Operation action) {
     }
 }
 
+// The SVG bitmap captures its ink color, so it needs repainting on a theme change.
+void Editor::updateConnectionIcon() {
+    const bool online = connection == Connection::Online;
+    const bool offline = connection == Connection::Offline;
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+    const auto ink = online ? wxColour(dark ? "#78dbac" : "#08734e")
+                            : wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    connectionIcon->SetBitmap(icon(online ? glyph::plugged : offline ? glyph::unplugged : glyph::unknown, ink));
+    wxString tip = "Checking JA11 connection";
+    if (online) tip = "JA11 connected";
+    else if (offline) tip = "JA11 disconnected";
+    else if (connection == Connection::Unknown) tip = "USB status unavailable";
+    connectionIcon->SetToolTip(tip);
+    connectionIcon->SetName(tip);
+}
+
 void Editor::setConnection(Connection state) {
     if (connection == state) return;
     connection = state;
-    const bool online = state == Connection::Online;
-    const bool offline = state == Connection::Offline;
-    const auto ink = online ? wxColour("#299769") : panel->GetForegroundColour();
-    connectionIcon->SetBitmap(icon(online ? glyph::plugged : offline ? glyph::unplugged : glyph::unknown, ink));
-    const wxString tip = online ? "JA11 connected" : offline ? "JA11 disconnected" : "USB status unavailable";
-    connectionIcon->SetToolTip(tip);
-    connectionIcon->SetName(tip);
+    updateConnectionIcon();
     devicePreset.reset();
     updateTools();
-    if (online) startDeviceAction(Operation::Connect);
+    if (state == Connection::Online) startDeviceAction(Operation::Connect);
 }
 
 void Editor::checkConnection() {

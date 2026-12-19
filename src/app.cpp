@@ -6,6 +6,10 @@ namespace {
 class App final : public wxApp {
     bool OnInit() override {
         SetAppName("JA11 EQ");
+#if defined(__WXMSW__) && wxCHECK_VERSION(3, 3, 0)
+        // Windows requires opting in before creating the first native window.
+        SetAppearance(Appearance::System);
+#endif
 #ifdef __WXOSX_COCOA__
         setApplicationIcon();
 #endif
