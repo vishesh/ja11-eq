@@ -49,12 +49,26 @@ jobs:
           sudo apt-get install -y pkg-config libwxgtk3.2-dev libhidapi-dev libcurl4-openssl-dev
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
+      - name: Identify Windows build image
+        if: runner.os == 'Windows'
+        id: windows
+        run: echo "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+      - name: Cache compiled vcpkg packages
+        if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-x64-release-${{ steps.windows.outputs.image }}-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: vcpkg-x64-release-
+
       - name: Configure Windows with vcpkg
         if: runner.os == 'Windows'
         run: |
-          vcpkg install wxwidgets:x64-windows hidapi:x64-windows curl:x64-windows
+          vcpkg install --triplet x64-windows-release wxwidgets hidapi curl
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -S . -B build -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows-release `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 
       - name: Build
         run: cmake --build build --config Release --parallel

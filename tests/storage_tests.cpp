@@ -3,6 +3,7 @@
 #include "storage/text_file.hpp"
 #include <wx/fileconf.h>
 #include <wx/filename.h>
+#include <wx/init.h>
 #include <iostream>
 #include <stdexcept>
 
@@ -58,6 +59,9 @@ void checkCatalog(const wxString& folder) {
 }
 
 int main() {
+    // File and configuration services need wxWidgets even without a GUI.
+    wxInitializer wx;
+    if (!wx.IsOk()) return 1;
     const auto folder = wxFileName::CreateTempFileName("ja11");
     if (folder.empty() || !wxRemoveFile(folder) || !wxFileName::Mkdir(folder)) return 1;
     int result = 0;
